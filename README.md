@@ -154,7 +154,9 @@ Stage 2 and the GrIn fine-tuning run under DeepSpeed ZeRO-3, which keeps the loa
 
 - Greedy caption-to-slots is deterministic for a given GPU model and software stack. With the environment above, the released checkpoint reproduces the paper's 392 C2S predictions exactly on an A100. On other GPUs (we tested A40 and RTX A6000) floating-point differences flip the greedy output of 13 to 14 of the 392 queries, which moves Jaccard by about 0.004.
 - Caption metrics use unseeded sampling and are reported as means over runs. Run-to-run standard deviation is about 0.5 SBERT on Objaverse and 1.0 on PartVerse S2C; compare means over several runs rather than single runs.
-- November 2026: bug fixes in the pack generator and in the evaluation and scoring scripts.
+- November 2026 update: fixed the pack generator, the scoring of slots-to-caption prediction files and the checkpoint selection for runs trained under ZeRO-3, and corrected two evaluation settings. Patch reordering is now applied at test time for the grouping-only model (the training script saves this option in the checkpoint config), and the region statistics and adjacency are now passed to the vocabulary-side refinement module when it is used without marker refinement.
+- Two ablation rows of the paper were computed before these two corrections: "+ Grouping" in the component ablation (`stage2_grouping_only_no_partverse.sh`) and "Vocab refinement" in the refinement design-space ablation (`stage2_lsr.sh`). The checkpoints of these two runs are no longer available, so the two rows and the comparisons based on them have not been re-evaluated, and the current scripts do not reproduce them. The corrections do not change the evaluation of the released model (`3D-PLOT-LLM-7B`) or of any other row.
+- Where the description in the paper and this code differ, the code is the reference.
 
 ## Citation
 

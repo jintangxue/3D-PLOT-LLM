@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone aggregator over a tree of evaluation outputs (set PLOT_EVAL_ROOT or pass --root).
+"""Standalone aggregator over a tree of evaluation outputs (set PLOT_EVAL_ROOT to the parent folder).
 
 Produces three aggregate JSONs per variant from the per-run files:
   _aggregate_objaverse.json                       — 5-run mean/std of Obj traditional

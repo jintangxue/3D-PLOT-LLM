@@ -10,6 +10,7 @@ from multiprocessing.pool import ThreadPool as Pool  # I/O-bound API calls; fork
 import random
 random.seed(0)
 import re
+import sys
 
 gpt4_open_free_from_cls_prompt = """Analyze two sentences and determine if they're referring to the same general object or concept, focusing on the type of object, not attributes such as color, size, or shape. Respond with 'T' if they refer to the same thing and 'F' if not. Also, provide a brief rationale (no more than 20 words) for your judgment.
 Example:
@@ -112,7 +113,7 @@ class OpenAIOpenFreeFormClsEvaluator():
         print("-" * 80)
         print("Initializing OpenAIEvaluator...")
         self.results = inputs['results']# * contains two keys: "results" and "prompt"
-        self.inference_prompt = inputs['prompt'] # * used to prompt PointLLM
+        self.inference_prompt = inputs.get('prompt', inputs.get('inference_prompt', 'Unknown')) # * used to prompt PointLLM
         self.correct_predictions = 0  
         self.total_predictions = 0 
         self.invalid_responses = 0
@@ -602,6 +603,13 @@ class OpenAIObjectCaptioningEvaluator(OpenAIOpenFreeFormClsEvaluator):
         super().__init__(inputs, output_dir, output_file, model_type)
         self.gpt_prompt = chatgpt_object_captioning_prompt if "gpt-3.5" in model_type else gpt4_object_captioning_prompt
 
+        # slots-to-caption prediction files may name the two captions gold / prediction
+        for r in self.results:
+            if 'ground_truth' not in r and 'gold' in r:
+                r['ground_truth'] = r['gold']
+            if 'model_output' not in r and 'prediction' in r:
+                r['model_output'] = r['prediction']
+
         self.total_scores = 0
 
     def resume_processing(self):
@@ -625,9 +633,20 @@ class OpenAIObjectCaptioningEvaluator(OpenAIOpenFreeFormClsEvaluator):
             # * print the length of all the data
             print(f"Total results: {len(self.results)}")
 
-            # * remove processed data
-            processed_ids = [d['object_id'] for d in self.response_data]
-            self.results = [r for r in self.results if r['object_id'] not in processed_ids]
+            # * remove processed data. Several queries can share an object_id (PartVerse slots-to-caption),
+            # * so match whole rows instead of object ids.
+            processed = {}
+            for d in self.response_data:
+                key = (d['object_id'], d['ground_truth'], d['model_output'])
+                processed[key] = processed.get(key, 0) + 1
+            remaining = []
+            for r in self.results:
+                key = (r.get('object_id', -1), r['ground_truth'], r['model_output'])
+                if processed.get(key, 0) > 0:
+                    processed[key] -= 1
+                else:
+                    remaining.append(r)
+            self.results = remaining
 
             print(f"Remaining results: {len(self.results)}")
 
@@ -720,7 +739,7 @@ class OpenAIObjectCaptioningEvaluator(OpenAIOpenFreeFormClsEvaluator):
         except (Exception, KeyboardInterrupt) as e:
             print(f"Error {e} occurred during parallel evaluation. Saving processed results to temporary file...")
             self.save_results(is_temp=True)
-            exit()
+            sys.exit(1)
     
     def parallel_evaluate(self, num_workers=20):
 
@@ -762,7 +781,7 @@ class OpenAIObjectCaptioningEvaluator(OpenAIOpenFreeFormClsEvaluator):
         except (Exception, KeyboardInterrupt) as e:
             print(f"Error {e} occurred during parallel evaluation. Saving processed results to temporary file...")
             self.save_results(is_temp=True)
-            exit() 
+            sys.exit(1)
 
     def save_results(self, is_temp=False):
         if is_temp:

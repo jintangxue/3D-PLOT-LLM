@@ -7,6 +7,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 # Usage:
 #   bash eval_objaverse.sh              # run all listed models
 #   bash eval_objaverse.sh --dry-run    # print the commands only
+#
+# Runs trained under DeepSpeed ZeRO-3 (Stage 2, GrIn fine-tuning) are evaluated from their last
+# checkpoint-<step>/ folder, which holds the loadable weights (see scripts/find_checkpoint.sh).
 # ============================================================================
 set -euo pipefail
 
@@ -17,6 +20,7 @@ if [[ "${1:-}" == "--dry-run" ]]; then
 fi
 
 project_root="${PLOT_ROOT}"
+cd "${project_root}"   # the commands below use paths relative to the repository root
 PYTHON_INFER="${PLOT_PYTHON}"
 PYTHON_EVAL="${PLOT_PYTHON_EVAL}"
 echo "PYTHON_INFER=$PYTHON_INFER"
@@ -74,6 +78,8 @@ for entry in "${MODELS[@]}"; do
         echo ">>> [${idx}/${total}] SKIP ${name} (checkpoint not found: ${ckpt_path})"
         continue
     fi
+    # Runs trained under DeepSpeed ZeRO-3 keep their loadable weights in the last checkpoint-<step>/ folder.
+    ckpt_path=$(bash scripts/find_checkpoint.sh "$ckpt_path")
     echo ""
     echo "============================================================"
     echo " [${idx}/${total}] ${name}"

@@ -58,8 +58,9 @@ class TraditionalMetricEvaluator():
 
     def evaluate_result(self, result):
         object_id = result['object_id']
-        ground_truth = result['ground_truth']
-        model_output = result['model_output']
+        # slots-to-caption prediction files may name the two captions gold / prediction
+        ground_truth = result['ground_truth'] if 'ground_truth' in result else result['gold']
+        model_output = result['model_output'] if 'model_output' in result else result['prediction']
 
         if model_output == "":
             # * all score should be 0

@@ -497,8 +497,12 @@ def main():
             m, _ = torch.max(torch.sqrt(torch.sum(points_torch[:, :, :3]**2, dim=2, keepdim=True)), dim=1, keepdim=True)
             points_torch[:, :, :3] = points_torch[:, :, :3] / torch.clamp(m, min=1e-6)
             
-            features_raw, group_idx = model(points_torch) 
-            neighborhood, centers, _ = model.group_divider(points_torch)
+            # The group divider starts FPS from a random point; seed both calls identically so that
+            # the features and the centers come from the same patches.
+            torch.manual_seed(0)
+            features_raw = model(points_torch)
+            torch.manual_seed(0)
+            neighborhood, centers = model.group_divider(points_torch)
             
             # BUILD PACK
             pack = build_object_pack(features_raw, centers)

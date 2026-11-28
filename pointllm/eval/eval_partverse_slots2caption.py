@@ -6,8 +6,8 @@ Expects anno JSON rows with conversation_type == partverse_slots2caption.
 Usage:
   export PYTHONPATH=/path/to/3D-PLOT-LLM
   python pointllm/eval/eval_partverse_slots2caption.py \\
-    --model_name outputs/PointLLM_train_stage2/your_run \\
-    --anno_path /path/to/eval_partverse_slots2caption_*.json \\
+    --model_name outputs/PointLLM_train_stage2/your_run/checkpoint-<step> \\
+    --anno_path /path/to/partverse_qa/eval_s2c.json \\
     --data_path /path/to/PointLLM/data/objaverse_data \\
     --bcp_pack_dir /path/to/packs_k16
 """
@@ -235,7 +235,11 @@ def main():
                         pbc.get("bcp_marker_context_stats", False),
                         pbc.get("bcp_marker_context_graph", False),
                     )
-                    if pbc.get("bcp_graph_proj_d", False) or _mctx != "none":
+                    # the vocabulary-side refinement modules read the region context as well
+                    _vocab_refine = bool(getattr(model.config, "bcp_vocab_graph_propagation", False)) or (
+                        (getattr(model.config, "bcp_vocab_context_mode", None) or "none") != "none"
+                    )
+                    if pbc.get("bcp_graph_proj_d", False) or _mctx != "none" or _vocab_refine:
                         patch_xyz = pack["patch_xyz"]
                         edges = pack["patch_adj_edges"]
                         region_adj = torch.zeros((k, k), dtype=torch.float32)
@@ -315,6 +319,9 @@ def main():
                 "object_id": oid,
                 "gold": gold_s,
                 "prediction": pred_text,
+                # the same two fields under the names read by traditional_evaluator.py and evaluator.py
+                "ground_truth": gold_s,
+                "model_output": pred_text,
                 "word_f1": wf,
                 "exact_norm_match": bool(gold_s and _norm_text(pred_text) == _norm_text(gold_s)),
             }
@@ -332,7 +339,11 @@ def main():
         "top_p": args.top_p,
         "top_k": args.top_k,
     }
-    payload = {"summary": summary, "results": results}
+    payload = {
+        "prompt": f"partverse_slots2caption (anno={args.anno_path})",
+        "summary": summary,
+        "results": results,
+    }
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 

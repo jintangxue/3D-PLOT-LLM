@@ -43,14 +43,18 @@ def init_model(args):
 
     return model, tokenizer, conv
 
-def load_dataset(data_path, anno_path, pointnum, conversation_types, use_color, bcp_pack_dir=None, point_backbone_config=None):
+def load_dataset(data_path, anno_path, pointnum, conversation_types, use_color, bcp_pack_dir=None, point_backbone_config=None,
+                 model_config=None):
     print("Loading validation datasets.")
     import argparse as _ap
     _data_args = _ap.Namespace(
         data_debug_num=0,
         split_train_val=False,
         bcp_pack_dir=bcp_pack_dir,
-        bcp_reorder=False,
+        # options saved in the checkpoint config by train.py
+        bcp_reorder=bool(getattr(model_config, 'bcp_reorder', False)),
+        bcp_vocab_graph_propagation=bool(getattr(model_config, 'bcp_vocab_graph_propagation', False)),
+        bcp_vocab_context_mode=getattr(model_config, 'bcp_vocab_context_mode', None),
         bcp_part_interleave=point_backbone_config.get('bcp_part_interleave', False) if point_backbone_config else False,
         bcp_global_region_prefix=point_backbone_config.get('bcp_global_region_prefix', False) if point_backbone_config else False,
         bcp_part_vocab_token=point_backbone_config.get('bcp_part_vocab_token', False) if point_backbone_config else False,
@@ -200,6 +204,8 @@ def start_generation(model, tokenizer, conv, dataloader, annos, prompt_index, ou
             _needs_region_context = (
                 point_backbone_config.get('bcp_graph_proj_d', False)
                 or _mctx != 'none'
+                or bool(getattr(model.config, 'bcp_vocab_graph_propagation', False))
+                or (getattr(model.config, 'bcp_vocab_context_mode', None) or 'none') != 'none'
             )
             if _needs_region_context:
                 if bcp_region_adj is None or bcp_region_stats is None:
@@ -270,7 +276,8 @@ def main(args):
         model, tokenizer, conv = init_model(args)
 
         dataset = load_dataset(args.data_path, args.anno_path, args.pointnum, ("simple_description",), args.use_color,
-                               bcp_pack_dir=bcp_pack_dir, point_backbone_config=model.get_model().point_backbone_config)
+                               bcp_pack_dir=bcp_pack_dir, point_backbone_config=model.get_model().point_backbone_config,
+                               model_config=model.config)
         dataloader = get_dataloader(dataset, args.batch_size, args.shuffle, args.num_workers)
 
         annos = {anno["object_id"]: anno["conversations"][1]["value"] for anno in annos_raw}

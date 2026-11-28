@@ -18,7 +18,7 @@ After this, run on the same JSON:
 Usage (on A100):
   cd $PLOT_ROOT
   python scripts/eval_compat_papgd.py \\
-      --model_name outputs/PointLLM_train_stage2/finetune_grin_plotllm \\
+      --model_name outputs/PointLLM_train_stage2/finetune_grin_plotllm/checkpoint-<step> \\
       --anno_path  $COMPAT_DATA/anno/compat_valid_multiple_parts.json \\
       --data_path  $COMPAT_DATA/npy \\
       --bcp_pack_dir $COMPAT_DATA/packs_k16 \\
@@ -112,7 +112,7 @@ def _candidate_point_token_lens(pbc: Dict[str, Any]) -> List[int]:
     return out
 
 
-def _load_bcp(bcp_pack_dir: Optional[str], object_id: str, pbc: Dict[str, Any], dtype):
+def _load_bcp(bcp_pack_dir: Optional[str], object_id: str, pbc: Dict[str, Any], dtype, vocab_refine: bool = False):
     """Return dict of bcp tensors; empty dict if no pack available."""
     if not bcp_pack_dir:
         return {}
@@ -146,7 +146,7 @@ def _load_bcp(bcp_pack_dir: Optional[str], object_id: str, pbc: Dict[str, Any], 
             pbc.get("bcp_marker_context_stats", False),
             pbc.get("bcp_marker_context_graph", False),
         )
-        if pbc.get("bcp_graph_proj_d", False) or _mctx != "none":
+        if pbc.get("bcp_graph_proj_d", False) or _mctx != "none" or vocab_refine:
             patch_xyz = pack["patch_xyz"]
             edges = pack["patch_adj_edges"]
             region_adj = torch.zeros((k, k), dtype=torch.float32)
@@ -214,6 +214,10 @@ def main():
     conv = conv_template.copy()
     stop_str = conv.sep if conv.sep_style != SeparatorStyle.TWO else conv.sep2
     pbc = model.get_model().point_backbone_config
+    # the vocabulary-side refinement modules read the region context as well
+    vocab_refine = bool(getattr(model.config, "bcp_vocab_graph_propagation", False)) or (
+        (getattr(model.config, "bcp_vocab_context_mode", None) or "none") != "none"
+    )
 
     with open(args.anno_path, "r") as f:
         rows: List[Dict[str, Any]] = json.load(f)
@@ -221,6 +225,17 @@ def main():
     if args.limit > 0:
         rows = rows[: args.limit]
     print(f"[compat-eval] {len(rows)} samples after filter `{args.conversation_type_prefix}*`")
+
+    # A checkpoint with region markers or <part_k> tokens cannot be evaluated without the partition packs.
+    if pbc.get("bcp_part_vocab_token", False) or pbc.get("bcp_part_interleave", False):
+        if not args.bcp_pack_dir:
+            sys.exit("[compat-eval] this checkpoint uses partition packs: pass --bcp_pack_dir")
+        no_pack = sorted({r["object_id"] for r in rows
+                          if not os.path.isfile(os.path.join(args.bcp_pack_dir, f"{r['object_id']}.pack.npz"))})
+        if no_pack:
+            sys.exit(f"[compat-eval] {len(no_pack)} objects have no partition pack in {args.bcp_pack_dir} "
+                     f"(first: {', '.join(no_pack[:5])}). Generate them with "
+                     "data_tools/partition_packs/launch_bcp_stage1_v3_cls.py.")
 
     out_dir = os.path.join(model_name, "evaluation")
     os.makedirs(out_dir, exist_ok=True)
@@ -252,7 +267,7 @@ def main():
                 continue
 
             try:
-                bcp = _load_bcp(args.bcp_pack_dir, oid, pbc, model.dtype)
+                bcp = _load_bcp(args.bcp_pack_dir, oid, pbc, model.dtype, vocab_refine)
             except RuntimeError as e:
                 print(f"  [skip] bcp load failed for {oid}: {e}")
                 continue

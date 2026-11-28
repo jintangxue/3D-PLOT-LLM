@@ -14,8 +14,9 @@ export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1
 export PYTHONPATH="$project_root:${PYTHONPATH:-}"
 export TORCH_COMPILE_DISABLE=1
 
-# Init from the no-PartVerse Stage 2 checkpoint.
-model_name_or_path="${project_root}/outputs/PointLLM_train_stage2/train_stage2_no_partverse"
+# Init from the no-PartVerse Stage 2 run. Stage 2 runs under DeepSpeed ZeRO-3, which keeps the
+# loadable weights in the last checkpoint-<step>/ folder of the run.
+model_name_or_path=$(bash "${project_root}/scripts/find_checkpoint.sh" "${project_root}/outputs/PointLLM_train_stage2/train_stage2_no_partverse")
 
 # 3DCoMPaT-GrIn data (see data_tools/compat_grin/); the K=16 packs of the training clouds are built with
 # data_tools/partition_packs/launch_bcp_stage1_v3_cls.py from ${COMPAT_DATA}/npy_mesh_train.
@@ -38,7 +39,7 @@ if [ -n "${latest_ckpt}" ]; then
   echo ">>> Resuming from checkpoint: ${latest_ckpt}"
   resume_arg="--resume_from_checkpoint ${latest_ckpt}"
 else
-  echo ">>> Starting fresh from MSR no-PV stage2 ckpt: ${model_name_or_path}"
+  echo ">>> Starting from the no-PartVerse Stage 2 checkpoint: ${model_name_or_path}"
 fi
 
 "$PYTHON" -m torch.distributed.run \

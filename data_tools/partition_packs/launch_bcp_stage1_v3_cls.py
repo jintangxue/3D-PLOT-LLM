@@ -103,7 +103,7 @@ def custom_collate(batch):
 def process_worker(rank, args, files_to_process):
     device = torch.device("cuda")
 
-    # Load model from the OURS path (same as v2)
+    # Point-BERT encoder from this repository
     sys.path.append(os.environ.get("PLOT_ROOT", os.getcwd()))
     from pointllm.model.pointbert.point_encoder import PointTransformer
 
@@ -150,12 +150,12 @@ def process_worker(rank, args, files_to_process):
                 model.group_divider = cached_divider
 
                 # First call: populate cache and get centers
-                neighborhood, centers, group_idx = cached_divider(batch_points)
+                neighborhood, centers = cached_divider(batch_points)
                 # (centers: B, num_group, 3)
 
                 # Second call happens INSIDE model.forward(); it will hit the cache
                 # so features and centers are guaranteed to match.
-                x, _ = model(batch_points)  # x: (B, 513, 384), uses cached divider
+                x = model(batch_points)  # x: (B, 513, 384), uses cached divider
 
                 # Restore real group_divider for next batch
                 model.group_divider = cached_divider._real
@@ -224,16 +224,16 @@ def process_worker(rank, args, files_to_process):
 # ────────────────────────────────────────────────────────────────────────────────
 
 def main():
-    parser = argparse.ArgumentParser(description="Fixed Stage 1 + CLS Generator (v3)")
+    parser = argparse.ArgumentParser(description="K=16 partition-pack generator")
     parser.add_argument("--data_dir", type=str, default=os.path.join(os.environ.get("POINTLLM_DATA", "data/pointllm"), "objaverse_data"))
     parser.add_argument(
         "--output_dir",
         type=str,
         default=os.environ.get("BCP_PACK_DIR", "data/packs_k16"),
-        help="Output directory for fixed packs (use a NEW dir to avoid mixing with v2 packs)",
+        help="Output directory for the partition packs",
     )
     parser.add_argument("--ckpt", type=str, default=os.environ.get("POINT_BERT_CKPT", "checkpoints/PointLLM_7B_v1.1_init/point_bert_v1.2.pt"))
-    parser.add_argument("--gpus", type=str, default="2,3,4,5")
+    parser.add_argument("--gpus", type=str, default="0", help="Comma-separated GPU ids; one worker process per GPU")
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--dataloader_workers", type=int, default=4)
     parser.add_argument(
@@ -265,6 +265,10 @@ def main():
     else:
         all_files = sorted([str(p) for p in Path(args.data_dir).glob("*_8192.npy")])
 
+    if not all_files:
+        print(f"No *_8192.npy files found in {args.data_dir}")
+        sys.exit(1)
+
     # Skip already-done objects
     already_done = {
         p.stem.replace(".pack", "")
@@ -274,6 +278,13 @@ def main():
         before = len(all_files)
         all_files = [f for f in all_files if Path(f).stem.replace("_8192", "") not in already_done]
         print(f"Skipping {before - len(all_files)} already-done objects. Remaining: {len(all_files)}")
+
+    missing_path = os.path.join(args.output_dir, "missing_ids.txt")  # written when a run leaves objects without a pack
+    if not all_files:
+        print("Nothing to do: every requested object already has a pack.")
+        if os.path.exists(missing_path):
+            os.remove(missing_path)
+        return
 
     print(f"Processing {len(all_files)} files → {args.output_dir}")
 
@@ -314,7 +325,22 @@ def main():
         p.wait()
         out_f.close()
 
-    print("All workers finished.")
+    # A worker that fails on every batch still exits normally, so count what was actually written.
+    written_ids = {p.stem.replace(".pack", "") for p in Path(args.output_dir).glob("*.pack.npz")}
+    requested_ids = [Path(f).stem.replace("_8192", "") for f in all_files]
+    missing_ids = [oid for oid in requested_ids if oid not in written_ids]
+    print(f"All workers finished. Packs written: {len(requested_ids) - len(missing_ids)} of {len(requested_ids)}.")
+    if missing_ids:
+        with open(missing_path, "w") as f:
+            f.write("\n".join(missing_ids) + "\n")
+        print(
+            f"{len(missing_ids)} object(s) have no pack; their ids are in {missing_path} (usable as --subset_file). "
+            f"Errors raised while building packs are in fail_manifest_v3_w*.jsonl and worker_v3_*.log in "
+            f"{args.output_dir}; point clouds that could not be read are not listed there."
+        )
+        sys.exit(1)
+    if os.path.exists(missing_path):
+        os.remove(missing_path)
 
 
 if __name__ == "__main__":

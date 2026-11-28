@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Standalone GPT-4o captioning judge — bypasses the pointllm package to avoid
-importing torch (which is slow on NFS). Only depends on `openai` (>=1.0) and
-`tqdm`.
+Standalone GPT-4o captioning judge that needs only `openai` (>=1.0) and `tqdm`.
 
-Runs the same object-captioning prompt as pointllm.eval.evaluator:
-OpenAIObjectCaptioningEvaluator. Output format is identical so eval_tools/aggregate.py
-can consume it.
+Uses the object-captioning judge instructions of pointllm.eval.evaluator
+(OpenAIObjectCaptioningEvaluator) without the in-context example, with the same model
+settings. The output file has the same name and top-level fields, so eval_tools/aggregate.py
+reads it. Scores from the two runners are not interchangeable: use one runner for all
+models in a comparison.
 
 Usage:
     python scripts/run_gpt_captioning_eval.py PRED_JSON [PRED_JSON ...] \
@@ -31,7 +31,7 @@ from openai import (
 from tqdm import tqdm
 
 # ------------------------------------------------------------------
-# Copied verbatim from pointllm/eval/evaluator.py — must stay in sync
+# Instructions of gpt4_object_captioning_prompt in pointllm/eval/evaluator.py, without the in-context example
 GPT_PROMPT = """Evaluate a model-generated caption against a human-generated caption (ground truth) for a 3D model. Identify the aspects mentioned in the human caption and calculate the percentage of these aspects correctly mentioned or partially matched in the model caption. Score from 0 to 100, where each aspect contributes equally to the score. Consider similar concepts for partial score.
 Provide your score (0-100) and a short justification (less than 15 words) in the format of 'score#reason'
 

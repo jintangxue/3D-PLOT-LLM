@@ -51,7 +51,10 @@ pip install timm==0.4.12 open3d==0.16.0 scipy==1.15.3 einops==0.8.2 sentencepiec
     shortuuid ftfy regex h5py termcolor plyfile tqdm pyyaml requests matplotlib scikit-learn pandas nltk rouge py-rouge openai
 # training only
 pip install deepspeed ninja flash-attn
-# traditional caption metrics (SBERT / SimCSE) can live in a separate environment with a recent sentence-transformers
+# traditional caption metrics (BLEU / ROUGE / METEOR / SBERT / SimCSE): a second environment, used through PLOT_PYTHON_EVAL
+conda create -n plotllm_eval python=3.10 -y
+conda run -n plotllm_eval pip install torch sentence-transformers nltk rouge scipy tqdm
+export PLOT_PYTHON_EVAL=$(conda run -n plotllm_eval which python)
 ```
 
 All scripts read their paths from `env.sh`, which also puts the repository on `PYTHONPATH`. Either export the variables in your shell or edit the defaults in that file. The prefix `bcp` in option names, config keys and the pack directory variable stands for Balanced Connected Parts, the code name of the region partition module:
@@ -66,14 +69,14 @@ All scripts read their paths from `env.sh`, which also puts the repository on `P
 | `BCP_PACK_DIR` | K=16 partition packs (`packs_k16/` from the dataset archives) | `data/packs_k16` |
 | `PARTVERSE_QA_DIR` | PartVerse-QA json files | `data/partverse_qa` |
 | `PARTVERSE_ROOT` | PartVerse download with `text_captions.json` (only to rebuild the dataset) | `data/partverse` |
-| `PARTVERSE_CACHE` | PartVerse per-point part ids (only to rebuild the dataset) | `$PARTVERSE_ROOT/cache_global_rgb_nn_partid` |
+| `PARTVERSE_CACHE` | PartVerse per-point part ids (to rebuild the dataset and for the mesh mIoU) | `$PARTVERSE_ROOT/cache_global_rgb_nn_partid` |
 | `COMPAT_DATA` | 3DCoMPaT / GrIn data (only for Table 3) | `data/3dcompat` |
 
 ## Data preparation
 
 1. **Objaverse point clouds and captions** (PointLLM release): download the 660K 8192-point clouds and the annotation files from [RunsenXu/PointLLM](https://huggingface.co/datasets/RunsenXu/PointLLM) and arrange them as `$POINTLLM_DATA/objaverse_data/*.npy` and `$POINTLLM_DATA/anno_data/*.json`, exactly as in the PointLLM instructions.
-2. **PartVerse-QA** (ours): download from [https://huggingface.co/datasets/jintangx/PartVerse-QA](https://huggingface.co/datasets/jintangx/PartVerse-QA) into `$PARTVERSE_QA_DIR`. It contains the training pairs, the Stage 2 training sets, the held-out C2S and S2C queries, the held-out object ids, the object alignment parameters, and the K=16 partition packs (`packs_k16_eval.tar` for the evaluation objects, `packs_k16_partverse.tar` for all aligned objects); extract the archives into `$BCP_PACK_DIR`.
-3. **Partition packs for all 660K Stage 1 objects** (only needed to retrain): generate them with `data_tools/partition_packs/launch_bcp_stage1_v3_cls.py` (see below); the output folder is used as `$BCP_PACK_DIR`.
+2. **PartVerse-QA** (ours): download from [https://huggingface.co/datasets/jintangx/PartVerse-QA](https://huggingface.co/datasets/jintangx/PartVerse-QA) into `$PARTVERSE_QA_DIR`. It contains the training pairs, the Stage 2 training sets, the held-out C2S and S2C queries, the held-out object ids, the object alignment parameters, and the K=16 partition packs (`packs_k16_eval.tar` for the evaluation objects, `packs_k16_partverse.tar` for all aligned objects); extract the archives so that the packs are at `$BCP_PACK_DIR/<object_id>.pack.npz`: `mkdir -p $BCP_PACK_DIR && tar -xf packs_k16_eval.tar -C $BCP_PACK_DIR --strip-components=1`.
+3. **Partition packs for the 660K Objaverse objects** (only needed to retrain): the released archives cover the PartVerse-QA and evaluation objects only, so both training stages need the packs of the other objects. Extract the released archives first: the generator keeps existing pack files, and the PartVerse-QA slot ids refer to the regions of the released packs. Then generate the others into `$BCP_PACK_DIR` with `data_tools/partition_packs/launch_bcp_stage1_v3_cls.py` (see below). Training samples whose object has no pack are skipped, and the data loader reports how many.
 4. **3DCoMPaT / GrIn** (only for Table 3): see `data_tools/compat_grin/`.
 
 Prompts: training and evaluation use the short prompt templates printed in Appendix D of the paper, for example `Text: "..." Output only matching <part_n> tokens, comma-separated.` for caption-to-slots. The released json files use these templates; evaluating with a different wording changes the scores.
@@ -115,7 +118,14 @@ $PLOT_PYTHON pointllm/eval/eval_objaverse.py --model_name $MODEL --task_type cap
     --data_path $POINTLLM_DATA/objaverse_data --bcp_pack_dir $BCP_PACK_DIR --num_runs 5 --batch_size 1
 ```
 
-Scoring: `pointllm/eval/traditional_evaluator.py --results_path <pred.json>` for BLEU, ROUGE, METEOR, SBERT and SimCSE; `pointllm/eval/evaluator.py` for the GPT-4o judge (needs `OPENAI_API_KEY`; the judge prompt is `eval_tools/gpt4o_judge_prompt.txt`); `eval_tools/compute_mesh_miou.py --pred <c2s_pred.json>` for the partition-agnostic mesh mIoU; `eval_tools/aggregate.py` for 5-run means. `eval_objaverse.sh` and `eval_partverse.sh` chain inference, scoring and aggregation for the checkpoints listed at the top of each script; they expect the released checkpoint under `$POINTLLM_CKPT_DIR/3D-PLOT-LLM-7B` and skip entries that are not present.
+Scoring (both commands take the Objaverse captioning files and the slots-to-caption files written by the commands above):
+
+```bash
+$PLOT_PYTHON_EVAL pointllm/eval/traditional_evaluator.py --results_path <pred.json>   # BLEU, ROUGE, METEOR, SBERT, SimCSE
+$PLOT_PYTHON pointllm/eval/evaluator.py --results_path <pred.json>                    # GPT-4o judge, needs OPENAI_API_KEY
+```
+
+The judge prompt and settings are described in `eval_tools/gpt4o_judge_prompt.txt`. `eval_tools/compute_mesh_miou.py --pred <c2s_pred.json>` computes the partition-agnostic mesh mIoU, and `PLOT_EVAL_ROOT=$(dirname $MODEL) $PLOT_PYTHON eval_tools/aggregate.py $(basename $MODEL)` the means over runs. `eval_objaverse.sh` and `eval_partverse.sh` chain inference, traditional metrics and aggregation for the checkpoints listed at the top of each script; they expect the released checkpoint under `$POINTLLM_CKPT_DIR/3D-PLOT-LLM-7B` and skip entries that are not present.
 
 ## Training
 
@@ -131,17 +141,20 @@ Stage 2 (adds the `<part_k>` tokens; instruction tuning on PointLLM 70K plus Par
 bash scripts/train_stage2.sh
 ```
 
+Stage 2 and the GrIn fine-tuning run under DeepSpeed ZeRO-3, which keeps the loadable 16-bit weights, with the config and tokenizer files, in the last `checkpoint-<step>/` folder of the run and not in the run folder itself. Use that folder as `--model_name`; `eval_objaverse.sh`, `eval_partverse.sh` and `scripts/grin/finetune_grin_plotllm.sh` select it through `scripts/find_checkpoint.sh`.
+
 `scripts/train_stage2_no_partverse.sh` trains the no-PartVerse variant. `scripts/ablations/` holds the Stage 1 and Stage 2 scripts of every ablation row in the paper (grouping only, markers only, vocabulary only, markers without MSR, LSR, MSR plus LSR, the two MSR branches, PartVerse-QA data scaling, K=8), and `scripts/grin/` the 3DCoMPaT-GrIn fine-tuning of PointLLM and 3D-PLOT-LLM. Outputs go to `outputs/`.
 
 ## Building PartVerse-QA and the partition packs
 
-- `data_tools/partition_packs/launch_bcp_stage1_v3_cls.py` computes the K=16 partition packs (patch features, region labels, adjacency, nested coarse levels) from Point-BERT patches.
+- `data_tools/partition_packs/launch_bcp_stage1_v3_cls.py` computes the K=16 partition packs (patch features, region labels, adjacency, coarser region levels) from Point-BERT patches, one worker process per GPU: `$PLOT_PYTHON data_tools/partition_packs/launch_bcp_stage1_v3_cls.py --gpus 0,1` reads `$POINTLLM_DATA/objaverse_data` and writes to `$BCP_PACK_DIR` (`--data_dir` and `--output_dir` change the folders, `--subset_file` limits the run to listed object ids). It skips objects that already have a pack, reports how many packs were written, and exits with an error if any object has none.
 - `data_tools/partverse_qa/`: `bcp_semantic_mapping.py` aligns PartVerse meshes to the Objaverse clouds and maps parts to region slots, `build_stage2_part_json.py` and `filter_stage2_part_json.py` build and filter the question-answer pairs, `merge_stage2_anno.py` merges them with the PointLLM instruction data, and `build_splits.py` builds the held-out split, the training pairs, the Stage 2 training set and the data-scaling subsets under the released file names. Paths are set in `default_paths.py` or through the environment variables above. Running `python -m data_tools.partverse_qa.build_splits` with `--filter_min_union_iou 0.5 --merge_seed 42 --fractions 0,0.15,0.25,full --pool_fractions 0.5,0.75` reproduces the released PartVerse-QA split files byte for byte.
 
 ## Reproducibility notes
 
 - Greedy caption-to-slots is deterministic for a given GPU model and software stack. With the environment above, the released checkpoint reproduces the paper's 392 C2S predictions exactly on an A100. On other GPUs (we tested A40 and RTX A6000) floating-point differences flip the greedy output of 13 to 14 of the 392 queries, which moves Jaccard by about 0.004.
 - Caption metrics use unseeded sampling and are reported as means over runs. Run-to-run standard deviation is about 0.5 SBERT on Objaverse and 1.0 on PartVerse S2C; compare means over several runs rather than single runs.
+- The evaluation scripts now pass the region context to the vocabulary-side refinement module and apply patch reordering to the grouping-only model at test time. The "Vocab refinement" and "+ Grouping" ablation rows of the paper were computed before this fix, so the released scripts do not reproduce those two rows.
 
 ## Citation
 

@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
 """
 Compute traditional captioning metrics (BLEU-1..4 / ROUGE-1/2/L / METEOR /
-SBERT / SimCSE) on PartVerse slots2caption pred JSONs by adapting them to
-the input format expected by `pointllm.eval.traditional_evaluator`.
+SBERT / SimCSE) on PartVerse slots2caption pred JSONs, one output file per
+prediction file. Equivalent to running `pointllm/eval/traditional_evaluator.py`
+on each file; this script takes a glob pattern.
 
 Source files: `<ckpt>/evaluation*/*_partverse_slots2caption_pred*.json`
 Output: `<orig>_evaluated_traditional.json` saved next to the source.
 
-Run with the `pointllm_eval` env (has sentence-transformers / scipy / nltk).
+Run with the evaluation interpreter ($PLOT_PYTHON_EVAL; needs sentence-transformers, nltk and rouge).
+Exits with status 1 if any file could not be scored.
 
 Usage:
-  PY_EVAL=$PLOT_PYTHON_EVAL
-  PYTHONPATH=$PLOT_ROOT \\
-    $PY_EVAL scripts/eval_partverse_slots2caption_traditional.py \\
-      --pattern '$PLOT_ROOT/outputs/PointLLM_train_stage2/*/evaluation*/eval_partverse_slots2caption_*pred*.json'
+  source env.sh
+  $PLOT_PYTHON_EVAL scripts/eval_partverse_slots2caption_traditional.py \\
+      --pattern "$MODEL/evaluation/eval_s2c_partverse_slots2caption_pred_run*.json"
 """
 from __future__ import annotations
 
 import argparse
 import glob
+import importlib.util
 import json
 import os
 import sys
@@ -72,8 +74,8 @@ def main() -> None:
 
     todo: List[str] = []
     for p in paths:
-        if "_evaluated_traditional" in p:
-            continue
+        if "_evaluated" in os.path.basename(p) or p.endswith("_processed_temp.json"):
+            continue  # scored files and judge outputs are not prediction files
         out_dir = os.path.dirname(p)
         out_file = os.path.basename(p).replace(".json", "_evaluated_traditional.json")
         out_path = os.path.join(out_dir, out_file)
@@ -88,21 +90,35 @@ def main() -> None:
             print(f"  would process: {p}")
         return
 
-    # Lazy import: traditional_evaluator pulls heavy deps (SBERT/SimCSE).
-    from pointllm.eval.traditional_evaluator import start_evaluation
+    # Lazy import: traditional_evaluator pulls heavy deps (SBERT/SimCSE). Load it by path instead of
+    # through the pointllm package, which would also import the model code and its dependencies.
+    _scorer_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pointllm", "eval", "traditional_evaluator.py"
+    )
+    _spec = importlib.util.spec_from_file_location("traditional_evaluator", _scorer_path)
+    _scorer = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_scorer)
+    start_evaluation = _scorer.start_evaluation
 
+    num_failed = 0
     for i, p in enumerate(todo, 1):
         out_dir = os.path.dirname(p)
         out_file = os.path.basename(p).replace(".json", "_evaluated_traditional.json")
         print(f"[{i}/{len(todo)}] {p}")
         adapted = _adapt(p)
         if not adapted["results"]:
-            print(f"  [warn] no results in source; skipping")
+            print(f"  [error] no results in source")
+            num_failed += 1
             continue
         try:
             start_evaluation(results=adapted, output_dir=out_dir, output_file=out_file)
         except Exception as e:
             print(f"  [error] {type(e).__name__}: {e}")
+            num_failed += 1
+
+    if num_failed:
+        print(f"[partverse-trad] {num_failed} of {len(todo)} files failed", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

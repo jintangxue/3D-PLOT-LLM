@@ -14,6 +14,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 # Evaluation files default to $PARTVERSE_QA_DIR/eval_c2s.json and eval_s2c.json; override with
 #   PARTVERSE_ANNO_CAPTION2SLOTS=/path/to/eval_c2s_one_per_object.json
 #   PARTVERSE_ANNO_SLOTS2CAPTION=/path/to/eval_s2c_one_per_object.json
+# Checkpoints trained with K != 16 regions use $PARTVERSE_QA_DIR/k<K>/eval_c2s.json and eval_s2c.json
+# for each of the two files that is not overridden.
+# Runs trained under DeepSpeed ZeRO-3 (Stage 2) are evaluated from their last checkpoint-<step>/ folder,
+# which holds the loadable weights (see scripts/find_checkpoint.sh).
 # ============================================================================
 set -euo pipefail
 
@@ -24,6 +28,7 @@ if [[ "${1:-}" == "--dry-run" ]]; then
 fi
 
 project_root="${PLOT_ROOT}"
+cd "${project_root}"   # the commands below use paths relative to the repository root
 PYTHON_INFER="${PLOT_PYTHON}"
 PYTHON_EVAL="${PLOT_PYTHON_EVAL}"
 echo "PYTHON_INFER=$PYTHON_INFER"
@@ -97,12 +102,28 @@ run_one_model() {
     local eval_dir="${ckpt_path}/evaluation"
     mkdir -p "$eval_dir"
 
+    # Checkpoints trained with K != 16 regions are scored on their own evaluation files.
+    local anno_c2s="$anno_caption2slots"
+    local anno_s2c="$anno_slots2caption"
+    local k_groups
+    k_groups=$(grep -oE '"bcp_num_groups"[[:space:]]*:[[:space:]]*[0-9]+' "${ckpt_path}/config.json" 2>/dev/null | grep -oE '[0-9]+$' || true)
+    if [[ -n "$k_groups" && "$k_groups" != "16" ]]; then
+        [[ -n "${PARTVERSE_ANNO_CAPTION2SLOTS:-}" ]] || anno_c2s="${PARTVERSE_QA_DIR}/k${k_groups}/eval_c2s.json"
+        [[ -n "${PARTVERSE_ANNO_SLOTS2CAPTION:-}" ]] || anno_s2c="${PARTVERSE_QA_DIR}/k${k_groups}/eval_s2c.json"
+        echo "  >> [GPU ${gpu_id}] K=${k_groups} checkpoint, evaluation files: ${anno_c2s} and ${anno_s2c}"
+        if [[ ! -f "$anno_c2s" || ! -f "$anno_s2c" ]]; then
+            echo "  [ERROR] [GPU ${gpu_id}] ${name} uses K=${k_groups} regions, but these evaluation files do not exist."
+            echo "          Set PARTVERSE_ANNO_CAPTION2SLOTS and PARTVERSE_ANNO_SLOTS2CAPTION."
+            $DRY_RUN || return 1
+        fi
+    fi
+
     local base_cap
     local out_cap
     local base_s2c
-    base_cap=$(basename "$anno_caption2slots" .json)
+    base_cap=$(basename "$anno_c2s" .json)
     out_cap="${eval_dir}/${base_cap}_partverse_caption2slots_pred.json"
-    base_s2c=$(basename "$anno_slots2caption" .json)
+    base_s2c=$(basename "$anno_s2c" .json)
 
     # ---- caption-to-slots (greedy, single run) ----
     if [[ -f "$out_cap" ]]; then
@@ -110,7 +131,7 @@ run_one_model() {
     else
         local CMD_CAP="$PYTHON_INFER pointllm/eval/eval_partverse_caption2slots.py \
             --model_name ${ckpt_path} \
-            --anno_path ${anno_caption2slots} \
+            --anno_path ${anno_c2s} \
             --data_path ${data_path} \
             --bcp_pack_dir ${bcp_dir}"
         if $DRY_RUN; then
@@ -136,7 +157,7 @@ run_one_model() {
             # --run_id only names the output file; sampling is unseeded.
             local CMD_S2C="$PYTHON_INFER pointllm/eval/eval_partverse_slots2caption.py \
                 --model_name ${ckpt_path} \
-                --anno_path ${anno_slots2caption} \
+                --anno_path ${anno_s2c} \
                 --data_path ${data_path} \
                 --bcp_pack_dir ${bcp_dir} \
                 --temperature ${s2c_temperature} \
@@ -162,9 +183,9 @@ run_one_model() {
                 --results_path ${out_s2c_run} \
                 --output_dir ${eval_dir}"
             if $DRY_RUN; then
-                echo "  [DRY-RUN][GPU ${gpu_id}] $CMD_TRAD"
+                echo "  [DRY-RUN][GPU ${gpu_id}] CUDA_VISIBLE_DEVICES=${gpu_id} $CMD_TRAD"
             else
-                if ! eval "$CMD_TRAD"; then
+                if ! CUDA_VISIBLE_DEVICES="${gpu_id}" eval "$CMD_TRAD" || [[ ! -f "$trad_json" ]]; then
                     echo "  [ERROR] [GPU ${gpu_id}] traditional metrics run ${run_id} failed for ${name}"
                     return 1
                 fi
@@ -192,9 +213,7 @@ wait_one_job() {
     local name="${running_names[0]}"
     local gpu="${running_gpus[0]}"
     local rc=0
-    if ! wait "$pid"; then
-        rc=$?
-    fi
+    wait "$pid" || rc=$?
     running_pids=("${running_pids[@]:1}")
     running_names=("${running_names[@]:1}")
     running_gpus=("${running_gpus[@]:1}")
@@ -222,6 +241,8 @@ for entry in "${MODELS[@]}"; do
         echo ">>> [${idx}/${total}] SKIP ${name} (checkpoint not found: ${ckpt_path})"
         continue
     fi
+    # Runs trained under DeepSpeed ZeRO-3 keep their loadable weights in the last checkpoint-<step>/ folder.
+    ckpt_path=$(bash scripts/find_checkpoint.sh "$ckpt_path")
 
     gpu_id="${GPU_IDS_ARR[$gpu_cursor]}"
     gpu_cursor=$(( (gpu_cursor + 1) % MAX_JOBS ))
@@ -253,3 +274,6 @@ if [[ ${#failed_models[@]} -gt 0 ]]; then
     echo " Failed models (${#failed_models[@]}): ${failed_models[*]}"
 fi
 echo "============================================================"
+if [[ ${#failed_models[@]} -gt 0 ]]; then
+    exit 1
+fi

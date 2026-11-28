@@ -7,7 +7,7 @@ torch-import slowness is paid once instead of N times.
 
 Usage:
     python scripts/batch_gpt_eval_runs.py \
-        --ckpt_dir outputs/PointLLM_train_stage2/train_stage2 \
+        --ckpt_dir outputs/PointLLM_train_stage2/train_stage2/checkpoint-<step> \
         --runs 1 2 3 4 5 \
         --judge gpt-4o-2024-08-06 \
         --num_workers 15

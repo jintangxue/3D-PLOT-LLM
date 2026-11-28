@@ -74,7 +74,7 @@ class ObjectPointCloudDataset(Dataset):
                  split='train',
                  conversation_types=None, # * default is simple_des, used for stage1 pre-train
                  use_color=True,
-                 bcp_pack_dir=None,       # * path to bcp_packs_lite dir; if set, samples without pack are filtered
+                 bcp_pack_dir=None,       # * path to the partition packs; if set, samples without pack are filtered
                  data_args=None):
 
         """
@@ -127,11 +127,15 @@ class ObjectPointCloudDataset(Dataset):
         )
         self.bcp_graph_proj = getattr(data_args, 'bcp_graph_proj_d', False) if data_args is not None else False
         self.bcp_vocab_graph_propagation = getattr(data_args, 'bcp_vocab_graph_propagation', False) if data_args is not None else False
+        self.bcp_vocab_context_mode = resolve_marker_context_mode(
+            getattr(data_args, 'bcp_vocab_context_mode', None) if data_args is not None else None, False, False,
+        )
         self.bcp_need_region_context = (
             self.bcp_graph_proj
             or (self.bcp_marker_context_mode != 'none')
             or self.bcp_graph_order_bfs
             or self.bcp_vocab_graph_propagation
+            or (self.bcp_vocab_context_mode != 'none')
         )
 
 
@@ -175,6 +179,10 @@ class ObjectPointCloudDataset(Dataset):
             ]
             after = len(self.list_data_dict)
             print(f"Partition packs: {after} of {before} samples have a pack file ({before - after} dropped).")
+            if after < before:
+                print(f"WARNING: samples without a partition pack in {self.bcp_pack_dir} are not used. Packs of the "
+                      "PartVerse-QA and evaluation objects come from the released archives; packs of other "
+                      "Objaverse objects are generated with data_tools/partition_packs/launch_bcp_stage1_v3_cls.py.")
 
         if self.data_args is not None and self.data_args.data_debug_num > 0:
             self.list_data_dict = self.list_data_dict[:self.data_args.data_debug_num]

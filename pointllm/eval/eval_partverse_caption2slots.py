@@ -7,8 +7,8 @@ Expects anno JSON rows with conversation_type == partverse_caption2slots and
 Usage:
   export PYTHONPATH=/path/to/3D-PLOT-LLM
   python pointllm/eval/eval_partverse_caption2slots.py \\
-    --model_name outputs/PointLLM_train_stage2/your_run \\
-    --anno_path /path/to/eval_partverse_caption2slots_holdout.json \\
+    --model_name outputs/PointLLM_train_stage2/your_run/checkpoint-<step> \\
+    --anno_path /path/to/partverse_qa/eval_c2s.json \\
     --data_path /path/to/PointLLM/data/objaverse_data \\
     --bcp_pack_dir /path/to/packs_k16
 
@@ -377,7 +377,11 @@ def main():
                         pbc.get("bcp_marker_context_stats", False),
                         pbc.get("bcp_marker_context_graph", False),
                     )
-                    if pbc.get("bcp_graph_proj_d", False) or _mctx != "none":
+                    # the vocabulary-side refinement modules read the region context as well
+                    _vocab_refine = bool(getattr(model.config, "bcp_vocab_graph_propagation", False)) or (
+                        (getattr(model.config, "bcp_vocab_context_mode", None) or "none") != "none"
+                    )
+                    if pbc.get("bcp_graph_proj_d", False) or _mctx != "none" or _vocab_refine:
                         patch_xyz = pack["patch_xyz"]
                         edges = pack["patch_adj_edges"]
                         region_adj = torch.zeros((k, k), dtype=torch.float32)

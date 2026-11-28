@@ -227,6 +227,7 @@ def train():
     model.config.use_cache = False
     # Persist projected-mean mode into config for future stage2/inference loading.
     setattr(model.config, 'bcp_part_projected_mean', getattr(data_args, 'bcp_part_projected_mean', False))
+    setattr(model.config, 'bcp_reorder', getattr(data_args, 'bcp_reorder', False))
     setattr(model.config, 'bcp_graph_proj_d', getattr(data_args, 'bcp_graph_proj_d', False))
     setattr(model.config, 'bcp_part_vocab_token', getattr(data_args, 'bcp_part_vocab_token', False))
     setattr(model.config, 'bcp_part_interleave', getattr(data_args, 'bcp_part_interleave', False))

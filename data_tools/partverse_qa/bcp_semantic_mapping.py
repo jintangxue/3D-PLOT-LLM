@@ -81,7 +81,13 @@ def pc_norm_numpy(pc: np.ndarray) -> np.ndarray:
     return xyz.astype(np.float32)
 
 
-def umeyama_similarity(src: np.ndarray, dst: np.ndarray) -> Tuple[np.ndarray, float, np.ndarray]:
+def umeyama_similarity(
+    src: np.ndarray, dst: np.ndarray, released: bool = False
+) -> Tuple[np.ndarray, float, np.ndarray]:
+    """Least-squares similarity (R, s, t) with dst ~ s * R @ src + t.
+
+    released=True gives the estimate used for the released PartVerse-QA files.
+    """
     src = np.asarray(src, dtype=np.float64)
     dst = np.asarray(dst, dtype=np.float64)
     n = src.shape[0]
@@ -91,13 +97,18 @@ def umeyama_similarity(src: np.ndarray, dst: np.ndarray) -> Tuple[np.ndarray, fl
     dst_c = dst - mu_d
     H = src_c.T @ dst_c / n
     U, S, Vt = np.linalg.svd(H)
-    R = U @ Vt
-    if np.linalg.det(R) < 0:
-        Vt = Vt.copy()
-        Vt[-1, :] *= -1
-        R = U @ Vt
     var_src = (src_c**2).sum() / n
-    s = 1.0 if var_src < 1e-12 else float(np.trace(np.diag(S)) / var_src)
+    if released:
+        R = U @ Vt
+        if np.linalg.det(R) < 0:
+            Vt = Vt.copy()
+            Vt[-1, :] *= -1
+            R = U @ Vt
+        s = 1.0 if var_src < 1e-12 else float(np.trace(np.diag(S)) / var_src)
+    else:
+        d = 1.0 if np.linalg.det(Vt.T @ U.T) >= 0 else -1.0  # exclude reflections
+        R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T
+        s = 1.0 if var_src < 1e-12 else float((S[0] + S[1] + d * S[2]) / var_src)
     t = mu_d - s * (mu_s @ R.T)
     return R.astype(np.float64), s, t.astype(np.float64)
 
@@ -107,7 +118,7 @@ def apply_similarity(xyz: np.ndarray, R: np.ndarray, s: float, t: np.ndarray) ->
 
 
 def icp_umeyama_align(
-    pv_xyz: np.ndarray, obj_xyz: np.ndarray, n_iter: int
+    pv_xyz: np.ndarray, obj_xyz: np.ndarray, n_iter: int, released: bool = False
 ) -> Tuple[np.ndarray, float, np.ndarray, np.ndarray, float, float]:
     pv = np.asarray(pv_xyz, dtype=np.float64)
     obj = np.asarray(obj_xyz, dtype=np.float64)
@@ -118,7 +129,7 @@ def icp_umeyama_align(
         pv_t = apply_similarity(pv, R, s, t).astype(np.float64)
         ij = nn_argmin(obj, pv_t.astype(np.float32)).astype(np.int64)
         src = pv[ij]
-        R, s, t = umeyama_similarity(src, obj)
+        R, s, t = umeyama_similarity(src, obj, released)
     pv_al = apply_similarity(pv, R, s, t)
     ij_final = nn_argmin(obj_xyz, pv_al)
     gap = np.linalg.norm(obj_xyz - pv_al[ij_final], axis=1)
@@ -219,9 +230,10 @@ def compute_object_mapping(
     min_semantic_points: int,
     point_patch_assign: PointPatchAssignMode = "pointbert_group",
     pointbert_group_size: int = 32,
+    released_alignment: bool = False,
 ) -> Dict:
     N = obj_xyz.shape[0]
-    R, s, t, pv_al, align_rmse, align_max = icp_umeyama_align(pv_xyz, obj_xyz, icp_iter)
+    R, s, t, pv_al, align_rmse, align_max = icp_umeyama_align(pv_xyz, obj_xyz, icp_iter, released_alignment)
 
     idx = nn_argmin(obj_xyz, pv_al)
     sem_per_point = point_part_id[idx].astype(np.int32)
@@ -348,6 +360,7 @@ def cmd_verify(args: argparse.Namespace) -> None:
         min_semantic_points=args.min_semantic_points,
         point_patch_assign=args.point_patch_assign,
         pointbert_group_size=args.pointbert_group_size,
+        released_alignment=args.released_alignment,
     )
     print(json.dumps({"object_id": args.obj_id, "k": args.k, **out}, indent=2))
 
@@ -387,6 +400,7 @@ def cmd_build(args: argparse.Namespace) -> None:
                     min_semantic_points=args.min_semantic_points,
                     point_patch_assign=args.point_patch_assign,
                     pointbert_group_size=args.pointbert_group_size,
+                    released_alignment=args.released_alignment,
                 )
             except Exception as e:
                 n_skip += 1
@@ -429,6 +443,11 @@ def main() -> None:
         sp.add_argument("--objaverse_dir", type=str, default=OBJAVERSE_8192_DIR)
         sp.add_argument("--k", type=int, default=16)
         sp.add_argument("--icp_iter", type=int, default=12)
+        sp.add_argument(
+            "--released_alignment",
+            action="store_true",
+            help="Use the similarity estimate of the released PartVerse-QA files (needed to reproduce them).",
+        )
         sp.add_argument("--min_group_iou", type=float, default=0.02)
         sp.add_argument("--min_semantic_points", type=int, default=32)
         sp.add_argument(

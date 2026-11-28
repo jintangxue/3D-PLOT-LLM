@@ -88,7 +88,9 @@ def main():
 
     @retry_bo
     def judge_one(inp):
-        gt, mo = inp["ground_truth"], inp["model_output"]
+        # slots-to-caption prediction files may name the two captions gold / prediction
+        gt = inp["ground_truth"] if "ground_truth" in inp else inp["gold"]
+        mo = inp["model_output"] if "model_output" in inp else inp["prediction"]
         msg = [{"role": "user", "content": GPT_PROMPT.format(ground_truth=gt, model_output=mo)}]
         r = client.chat.completions.create(
             model=args.judge, messages=msg, temperature=1, top_p=1, max_tokens=2048,

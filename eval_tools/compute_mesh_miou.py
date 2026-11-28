@@ -14,7 +14,8 @@ via PointBERT-Group-style assignment (group_size=32), matching the eval
 script's --point_patch_assign pointbert_group.
 
 Reports per-query IoU(pred, mesh_gt), IoU(gold_slot_set, mesh_gt) (slot-set
-ceiling), IoU(oracle, mesh_gt) (partition-oracle ceiling). All are
+ceiling), IoU(oracle, mesh_gt) (majority-vote ceiling: the slots whose points
+mostly lie on the part). All are
 partition-agnostic in the GT side.
 """
 import argparse
@@ -240,7 +241,7 @@ def main():
 
     print(f'\n  Model pred vs mesh GT     : mean={pred_iou.mean():.3f}  median={np.median(pred_iou):.3f}')
     print(f'  Gold slot set vs mesh GT  : mean={gold_slot_iou.mean():.3f}  median={np.median(gold_slot_iou):.3f}')
-    print(f'  Partition oracle ceiling  : mean={oracle_iou.mean():.3f}  median={np.median(oracle_iou):.3f}')
+    print(f'  Majority-vote ceiling     : mean={oracle_iou.mean():.3f}  median={np.median(oracle_iou):.3f}')
 
     if args.out:
         json.dump({

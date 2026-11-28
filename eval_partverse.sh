@@ -194,7 +194,7 @@ run_one_model() {
     done
 
     # ---- aggregate -> <ckpt>/evaluation/_aggregate_partverse.json ----
-    local CMD_AGG="PLOT_EVAL_ROOT=$(dirname "$ckpt_path") $PYTHON_EVAL eval_tools/aggregate.py $(basename "$ckpt_path")"
+    local CMD_AGG="PLOT_EVAL_ROOT=$(dirname "$ckpt_path") $PYTHON_EVAL eval_tools/aggregate.py $(basename "$ckpt_path") --name ${name}"
     if $DRY_RUN; then
         echo "  [DRY-RUN][GPU ${gpu_id}] $CMD_AGG"
     else

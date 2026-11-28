@@ -148,7 +148,7 @@ for entry in "${MODELS[@]}"; do
     done
 
     # ---- Step 3: 5-run mean/std -> <ckpt>/evaluation/_aggregate_objaverse.json ----
-    CMD="PLOT_EVAL_ROOT=$(dirname "$ckpt_path") $PYTHON_EVAL eval_tools/aggregate.py $(basename "$ckpt_path")"
+    CMD="PLOT_EVAL_ROOT=$(dirname "$ckpt_path") $PYTHON_EVAL eval_tools/aggregate.py $(basename "$ckpt_path") --name ${name}"
     if $DRY_RUN; then
         echo "  [DRY-RUN] $CMD"
     else

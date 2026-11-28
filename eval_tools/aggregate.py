@@ -206,8 +206,9 @@ def _resolve_eval_dir(variant_dir: Path) -> Path | None:
     return candidates[-1] if candidates else None
 
 
-def process(variant: str, judge: str = 'gpt-4o-2024-08-06', dry_run: bool = False):
+def process(variant: str, judge: str = 'gpt-4o-2024-08-06', dry_run: bool = False, name: str | None = None):
     vd = ROOT / variant
+    label = name or variant  # model name written to the aggregate files
     eval_dir = _resolve_eval_dir(vd)
     if eval_dir is None:
         print(f'  [{variant}] no evaluation/ dir (top-level or under checkpoint-*/), skipping')
@@ -219,7 +220,7 @@ def process(variant: str, judge: str = 'gpt-4o-2024-08-06', dry_run: bool = Fals
 
     # Obj trad
     out_path = eval_dir / '_aggregate_objaverse.json'
-    res = aggregate_objaverse_trad(eval_dir, variant)
+    res = aggregate_objaverse_trad(eval_dir, label)
     if res:
         if not dry_run:
             json.dump(res, open(out_path, 'w'), indent=2)
@@ -230,7 +231,7 @@ def process(variant: str, judge: str = 'gpt-4o-2024-08-06', dry_run: bool = Fals
 
     # Obj GPT
     out_path = eval_dir / f'_aggregate_objaverse_gpt_{judge}.json'
-    res = aggregate_objaverse_gpt(eval_dir, variant, judge)
+    res = aggregate_objaverse_gpt(eval_dir, label, judge)
     if res:
         if not dry_run:
             json.dump(res, open(out_path, 'w'), indent=2)
@@ -240,7 +241,7 @@ def process(variant: str, judge: str = 'gpt-4o-2024-08-06', dry_run: bool = Fals
 
     # PV
     out_path = eval_dir / '_aggregate_partverse.json'
-    res = aggregate_partverse(eval_dir, variant)
+    res = aggregate_partverse(eval_dir, label)
     if res:
         if not dry_run:
             json.dump(res, open(out_path, 'w'), indent=2)
@@ -250,7 +251,7 @@ def process(variant: str, judge: str = 'gpt-4o-2024-08-06', dry_run: bool = Fals
     else:
         skipped.append('PV')
 
-    print(f'[{variant}]')
+    print(f'[{label}]')
     for w in written:
         print(f'  ✓ {w}')
     for s in skipped:
@@ -263,7 +264,11 @@ def main():
     ap.add_argument('--all', action='store_true', help='all directories under the evaluation root')
     ap.add_argument('--judge', default='gpt-4o-2024-08-06')
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--name', default=None,
+                    help='model name written to the aggregate files (default: the variant folder name); one variant only')
     args = ap.parse_args()
+    if args.name and (args.all or len(args.variants) != 1):
+        ap.error('--name needs exactly one variant')
 
     if args.all:
         variants = sorted(p.name for p in ROOT.iterdir() if p.is_dir())
@@ -274,7 +279,7 @@ def main():
         sys.exit(1)
 
     for v in variants:
-        process(v, judge=args.judge, dry_run=args.dry_run)
+        process(v, judge=args.judge, dry_run=args.dry_run, name=args.name)
 
 
 if __name__ == '__main__':
